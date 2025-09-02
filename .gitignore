@@ -1,0 +1,15 @@
+# Byte-compiled / optimized / DLL files
+__pycache__
+*.py[cod]
+
+# Distribution / packaging
+*.egg-info
+
+# virtual environment
+.venv
+
+# generated
+src/*.wav
+src/noising_dataset
+src/dataset
+src/commands_augmented

@@ -1,0 +1,71 @@
+batch_size: 128
+clip_duration_ms: 1500
+features:
+- features_dir: commands_augmented/commands/adelante
+  label: 1
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/atras
+  label: 2
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/derecha
+  label: 3
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/frena
+  label: 4
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/izquierda
+  label: 5
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/lento
+  label: 6
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/moderado
+  label: 7
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/rapido
+  label: 8
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/commands/reversa
+  label: 9
+  truncation_strategy: truncate_start
+  truth: true
+  type: mmap
+- features_dir: commands_augmented/negative/speech
+  label: 0
+  truncation_strategy: random
+  truth: false
+  type: mmap
+- features_dir: commands_augmented/negative/dinner_party
+  label: 0
+  truncation_strategy: random
+  truth: false
+  type: mmap
+- features_dir: commands_augmented/negative/no_speech
+  label: 0
+  truncation_strategy: random
+  truth: false
+  type: mmap
+labels_path: labels.yaml
+learning_rates:
+- 0.001
+num_classes: 10
+train_dir: trained
+training_steps:
+- 20000
+window_step_ms: 10
