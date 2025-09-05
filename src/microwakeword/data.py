@@ -493,13 +493,13 @@ class FeatureHandler(object):
         for provider in self.feature_providers:
             sample_count += provider.get_mode_size(mode)
         return sample_count
-
+    
     def get_data(
         self,
         mode: str,
         batch_size: int,
         features_length: int,
-        truncation_strategy: str = "default",
+        truncation_strategy: str = "truncate_end",
         augmentation_policy: dict = {
             "freq_mix_prob": 0.0,
             "time_mask_max_size": 0,
@@ -508,91 +508,88 @@ class FeatureHandler(object):
             "freq_mask_count": 0,
         },
     ):
-        """Gets spectrograms from the appropriate mode. Ensures spectrograms are the approriate length and optionally applies augmentation.
+        """Devuelve (X, y) listos para entrenamiento, validación o testing
+        en un modelo multiclase no-streaming.
 
         Args:
-            mode (str): which training set to count the spectrograms. One of `training`, `testing`, `testing_ambient`, `validation`, or `validation_ambient`
-            batch_size (int): number of spectrograms in the sample for training mode
-            features_length (int): the length of the spectrograms
-            truncation_strategy (str): how to truncate spectrograms longer than `features_length`
-            augmentation_policy (dict): dictionary that specifies augmentation settings. It has the following keys:
-                freq_mix_prob: probability that FreqMix is applied
-                time_mask_max_size: maximum size of time masks for SpecAugment
-                time_mask_count: the total number of separate time masks applied for SpecAugment
-                freq_mask_max_size: maximum size of frequency feature masks for SpecAugment
-                freq_mask_count: the total number of separate feature masks applied for SpecAugment
-
+            mode: "training", "validation" o "testing".
+            batch_size: número de ejemplos en training (ignorado en val/test).
+            features_length: longitud fija (frames) del espectrograma.
+            truncation_strategy: cómo cortar/padear ("truncate_end", "truncate_start").
+            augmentation_policy: dict con params de spec_augment (solo en training).
         Returns:
-            data: spectrograms in a NumPy array (or as a list if in mode is `*_ambient`)
-            labels: ground truth for the spectrograms; i.e., whether a positive sample or negative sample
-            weights: penalizing weight for incorrect predictions for each spectrogram
+            X: np.ndarray shape (N, T, F) con espectrogramas float32.
+            y: np.ndarray shape (N,) con etiquetas int32.
         """
-
-        if mode == "training":
-            sample_count = batch_size
-        elif (mode == "validation") or (mode == "testing"):
-            sample_count = self.get_mode_size(mode)
 
         data = []
         labels = []
-        weights = []
 
         if mode == "training":
-            random_feature_providers = random.choices(
-                [
-                    provider
-                    for provider in self.feature_providers
-                    if provider.get_mode_size("training")
-                ],
-                [
-                    provider.sampling_weight
-                    for provider in self.feature_providers
-                    if provider.get_mode_size("training")
-                ],
-                k=sample_count,
-            )
+            # muestrear batch_size ejemplos de todos los providers
+            providers = [p for p in self.feature_providers if p.get_mode_size("training") > 0]
+            if not providers:
+                raise RuntimeError("No hay datos de entrenamiento disponibles.")
+            chosen = random.choices(providers, k=batch_size)
 
-            for provider in random_feature_providers:
+            for provider in chosen:
                 spectrogram = provider.get_random_spectrogram(
                     "training", features_length, truncation_strategy
                 )
-                spectrogram = spec_augment(
-                    spectrogram,
-                    augmentation_policy["time_mask_max_size"],
-                    augmentation_policy["time_mask_count"],
-                    augmentation_policy["freq_mask_max_size"],
-                    augmentation_policy["freq_mask_count"],
+
+                # aplicar augmentación si está configurada
+                if augmentation_policy and (
+                    augmentation_policy.get("time_mask_count", 0) > 0
+                    or augmentation_policy.get("freq_mask_count", 0) > 0
+                ):
+                    spectrogram = spec_augment(
+                        spectrogram,
+                        augmentation_policy.get("time_mask_max_size", 0),
+                        augmentation_policy.get("time_mask_count", 0),
+                        augmentation_policy.get("freq_mask_max_size", 0),
+                        augmentation_policy.get("freq_mask_count", 0),
+                    )
+
+                # fijar longitud
+                spectrogram = fixed_length_spectrogram(
+                    spectrogram, features_length, truncation_strategy, right_cutoff=0
                 )
+
+                # normalizar a float32
+                if np.issubdtype(spectrogram.dtype, np.uint16):
+                    spectrogram = spectrogram.astype(np.float32) * 0.0390625
+                else:
+                    spectrogram = spectrogram.astype(np.float32)
 
                 data.append(spectrogram)
-                labels.append(float(provider.label))
-                weights.append(float(provider.penalty_weight))
-        else:
+                labels.append(int(provider.label))
+
+        elif mode in ("validation", "testing"):
             for provider in self.feature_providers:
-                generator = provider.get_feature_generator(
-                    mode, features_length, truncation_strategy
-                )
+                gen = provider.get_feature_generator(mode, features_length, truncation_strategy)
+                for spectrogram in gen:
+                    spectrogram = fixed_length_spectrogram(
+                        spectrogram, features_length, truncation_strategy
+                    )
 
-                for spectrogram in generator:
+                    if np.issubdtype(spectrogram.dtype, np.uint16):
+                        spectrogram = spectrogram.astype(np.float32) * 0.0390625
+                    else:
+                        spectrogram = spectrogram.astype(np.float32)
+
                     data.append(spectrogram)
-                    labels.append(provider.label)
-                    weights.append(provider.penalty_weight)
+                    labels.append(int(provider.label))
+        else:
+            raise ValueError(f"Modo desconocido '{mode}'")
 
-        if truncation_strategy != "none":
-            # Spectrograms are all the same length, convert to numpy array
-            data = np.array(data)
-            labels = np.array(labels)
-            weights = np.array(weights)
+        # convertir a arrays
+        X = np.array(data, dtype=np.float32)
+        y = np.array(labels, dtype=np.int32)
 
-        if truncation_strategy == "none":
-            # Spectrograms may be of different length
-            return data, np.array(labels), np.array(weights)
+        # barajar en validación/testing para no tener bloques ordenados por clase
+        if mode in ("validation", "testing"):
+            idx = np.arange(len(y))
+            np.random.shuffle(idx)
+            X, y = X[idx], y[idx]
 
-        indices = np.arange(labels.shape[0])
-
-        if mode in ("testing", "validation"):
-            # Randomize the order of the data, weights, and labels
-            np.random.shuffle(indices)
-        
-
-        return data[indices], labels[indices], weights[indices]
+        return X, y
