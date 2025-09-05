@@ -190,8 +190,6 @@ class MixConv:
         """
         self._channel_axis = -1
 
-        self.ring_buffer_length = max(kernel_size) - 1
-
         self.kernel_sizes = kernel_size
 
     def __call__(self, inputs):
@@ -199,11 +197,7 @@ class MixConv:
         #   - There is some latency overhead on the esp devices for loading each ring buffer's data
         #   - This avoids variable's holding redundant information
         #   - Reduces the necessary size of the tensor arena
-        net = stream.Stream(
-            cell=tf.keras.layers.Identity(),
-            ring_buffer_size_in_time_dim=self.ring_buffer_length,
-            use_one_step=False,
-        )(inputs)
+        net = inputs
 
         if len(self.kernel_sizes) == 1:
             return tf.keras.layers.DepthwiseConv2D(
@@ -229,50 +223,6 @@ class MixConv:
 
         x = tf.keras.layers.concatenate(x_outputs, axis=self._channel_axis)
         return x
-
-
-class SpatialAttention:
-    """Spatial Attention Layer based on CBAM: Convolutional Block Attention Module
-    https://arxiv.org/pdf/1807.06521v2
-
-    Args:
-        object (_type_): _description_
-    """
-
-    def __init__(self, kernel_size, ring_buffer_size):
-        self.kernel_size = kernel_size
-        self.ring_buffer_size = ring_buffer_size
-
-    def __call__(self, inputs):
-        tranposed = tf.keras.ops.transpose(inputs, axes=[0, 1, 3, 2])
-        channel_avg = tf.keras.layers.AveragePooling2D(
-            pool_size=(1, tranposed.shape[2]), strides=(1, tranposed.shape[2])
-        )(tranposed)
-        channel_max = tf.keras.layers.MaxPooling2D(
-            pool_size=(1, tranposed.shape[2]), strides=(1, tranposed.shape[2])
-        )(tranposed)
-        pooled = tf.keras.layers.Concatenate(axis=-1)([channel_avg, channel_max])
-
-        attention = stream.Stream(
-            cell=tf.keras.layers.Conv2D(
-                1,
-                (self.kernel_size, 1),
-                strides=(1, 1),
-                padding="valid",
-                use_bias=False,
-                activation="sigmoid",
-            ),
-            use_one_step=False,
-        )(pooled)
-
-        net = stream.Stream(
-            cell=tf.keras.layers.Identity(),
-            ring_buffer_size_in_time_dim=self.ring_buffer_size,
-            use_one_step=False,
-        )(inputs)
-        net = net[:, -attention.shape[1] :, :, :]
-
-        return net * attention
 
 
 def model(flags, shape, batch_size, num_classes=2):
@@ -313,23 +263,6 @@ def model(flags, shape, batch_size, num_classes=2):
     # make it [batch, time, 1, feature]
     net = tf.keras.ops.expand_dims(net, axis=2)
 
-    # Streaming Conv2D with 'valid' padding
-    if flags.first_conv_filters > 0:
-        net = stream.Stream(
-            cell=tf.keras.layers.Conv2D(
-                flags.first_conv_filters,
-                (flags.first_conv_kernel_size, 1),
-                strides=(flags.stride, 1),
-                padding="valid",
-                use_bias=False,
-            ),
-            use_one_step=False,
-            pad_time_dim=None,
-            pad_freq_dim="valid",
-        )(net)
-
-        net = tf.keras.layers.Activation("relu")(net)
-
     # encoder
     for filters, repeat, ksize, res in zip(
         pointwise_filters,
@@ -360,25 +293,10 @@ def model(flags, shape, batch_size, num_classes=2):
             net = tf.keras.layers.Activation("relu")(net)
 
     if net.shape[1] > 1:
-        if flags.spatial_attention:
-            net = SpatialAttention(
-                kernel_size=4,
-                ring_buffer_size=net.shape[1] - 1,
-            )(net)
+        if flags.max_pool:
+            net = tf.keras.layers.MaxPooling2D(pool_size=(net.shape[1], 1))(net)
         else:
-            net = stream.Stream(
-                cell=tf.keras.layers.Identity(),
-                ring_buffer_size_in_time_dim=net.shape[1] - 1,
-                use_one_step=False,
-            )(net)
-
-        if flags.pooled:
-            # We want to use either Global Max Pooling or Global Average Pooling, but the esp-nn operator optimizations only benefit regular pooling operations
-
-            if flags.max_pool:
-                net = tf.keras.layers.MaxPooling2D(pool_size=(net.shape[1], 1))(net)
-            else:
-                net = tf.keras.layers.AveragePooling2D(pool_size=(net.shape[1], 1))(net)
+            net = tf.keras.layers.AveragePooling2D(pool_size=(net.shape[1], 1))(net)
 
     net = tf.keras.layers.Flatten()(net)
     net = tf.keras.layers.Dense(num_classes, activation="softmax")(net)
