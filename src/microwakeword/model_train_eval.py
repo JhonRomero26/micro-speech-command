@@ -353,8 +353,6 @@ if __name__ == "__main__":
     if (
         flags.test_tf_nonstreaming
         or flags.test_tflite_nonstreaming
-        or flags.test_tflite_streaming
-        or flags.test_tflite_streaming_quantized
     ):
         model = model_module.model(
             flags, shape=config["training_input_shape"], batch_size=1, num_classes=config["num_classes"]

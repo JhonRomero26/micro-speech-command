@@ -42,7 +42,7 @@ def validate_nonstreaming(config, data_processor, model, test_set):
     os.makedirs(out_dir, exist_ok=True)
 
     labels = sorted(config["labels"], key=lambda x: x[1])
-    class_names = labels.keys()
+    class_names = labels
     cm_csv, cm_img = save_confusion_matrix(
         y_true, y_pred, class_names, out_dir, prefix=test_set)
     report_csv = save_classification_report(
@@ -63,9 +63,9 @@ def train(model, config, data_processor):
 
     metrics = [
         tf.keras.metrics.SparseCategoricalAccuracy(name="accuracy"),
-        tf.keras.metrics.Recall(name="recall"),
-        tf.keras.metrics.Precision(name="precision"),
-        tf.keras.metrics.AUC(name="auc"),
+        # tf.keras.metrics.Recall(name="recall"),
+        # tf.keras.metrics.Precision(name="precision"),
+        # tf.keras.metrics.AUC(name="auc"),
     ]
 
     model.compile(

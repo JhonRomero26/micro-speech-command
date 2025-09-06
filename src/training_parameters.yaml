@@ -1,6 +1,6 @@
 batch_size: 128
 clip_duration_ms: 1500
-epochs: 100
+epochs: 5
 features:
 - features_dir: commands_augmented/negative/speech
   label: 0
